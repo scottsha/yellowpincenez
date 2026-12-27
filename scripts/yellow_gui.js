@@ -41,6 +41,9 @@ class Puzzleboardgui extends Puzzleboard {
         this.strokesize = .1;
         this.origx = null;
         this.origy = null;
+        this.win_anim_id = null;
+        this.win_animating = false;
+        this.solved_banner_visible = false;
         this.palette_picker();
     }
 }
@@ -175,8 +178,180 @@ Puzzleboardgui.prototype.paint_board = function(){
     }
 }
 
+Puzzleboardgui.prototype.cancel_win_effect = function(){
+    if (this.win_anim_id !== null){
+        cancelAnimationFrame(this.win_anim_id);
+        this.win_anim_id = null;
+    }
+    this.win_animating = false;
+    this.solved_banner_visible = false;
+}
+
+Puzzleboardgui.prototype.paint_brick_win = function(row, col, creamAlpha, outlineAlpha){
+    const c = this.state[row][col];
+    const xat = this.origx + col * this.bricksize;
+    const yat = this.origy + row * this.bricksize;
+    ctx.fillStyle = this.palette[c];
+    ctx.fillRect(xat, yat, this.bricksize, this.bricksize);
+    if (creamAlpha > 0){
+        ctx.fillStyle = 'rgba(244, 229, 212, ' + creamAlpha.toFixed(3) + ')';
+        ctx.fillRect(xat, yat, this.bricksize, this.bricksize);
+    }
+    if (outlineAlpha > 0){
+        ctx.save();
+        ctx.globalAlpha = outlineAlpha;
+        ctx.beginPath();
+        ctx.rect(xat, yat, this.bricksize, this.bricksize);
+        ctx.lineWidth = this.strokesize;
+        ctx.strokeStyle = outlinecolor;
+        ctx.stroke();
+        ctx.restore();
+    }
+}
+
+Puzzleboardgui.prototype.paint_toggles_and_walls = function(){
+    const rows = this.shape[0];
+    const cols = this.shape[1];
+    for (var row = 0; row < rows; row++){
+        for (var col = 0; col < cols; col++){
+            const ent = this.board[row][col];
+            if (ent == '-'){
+                this.paint_wall(row, col);
+            } else if (ent == '+'){
+                this.paint_plus(row, col);
+            } else if (ent == 'x'){
+                this.paint_ex(row, col);
+            } else if (ent == 'o'){
+                this.paint_oo(row, col);
+            }
+        }
+    }
+}
+
+Puzzleboardgui.prototype.paint_solved_banner = function(alpha){
+    const rows = this.shape[0];
+    const cols = this.shape[1];
+    const boardW = cols * this.bricksize;
+    const boardH = rows * this.bricksize;
+    const bandH = Math.max(54, Math.min(boardH * 0.24, 96));
+    const bandY = this.origy + (boardH - bandH) / 2;
+    const centerX = this.origx + boardW / 2;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(92, 109, 106, ' + (0.84 * alpha).toFixed(3) + ')';
+    ctx.fillRect(this.origx, bandY, boardW, bandH);
+
+    ctx.strokeStyle = 'rgba(244, 229, 212, ' + (0.45 * alpha).toFixed(3) + ')';
+    ctx.lineWidth = Math.max(1, this.strokesize);
+    ctx.beginPath();
+    ctx.moveTo(this.origx, bandY);
+    ctx.lineTo(this.origx + boardW, bandY);
+    ctx.moveTo(this.origx, bandY + bandH);
+    ctx.lineTo(this.origx + boardW, bandY + bandH);
+    ctx.stroke();
+
+    const titleSize = Math.max(18, Math.floor(bandH * 0.44));
+    const subSize = Math.max(11, Math.floor(bandH * 0.17));
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.font = titleSize + 'px Courier New';
+    ctx.fillStyle = 'rgba(244, 229, 212, ' + alpha.toFixed(3) + ')';
+    ctx.fillText('SOLVED', centerX, bandY + bandH * 0.42);
+
+    ctx.font = subSize + 'px Courier New';
+    ctx.fillStyle = 'rgba(244, 229, 212, ' + (0.72 * alpha).toFixed(3) + ')';
+    ctx.fillText('click to continue', centerX, bandY + bandH * 0.76);
+    ctx.restore();
+}
+
+Puzzleboardgui.prototype.paint_solved_state = function(){
+    const rows = this.shape[0];
+    const cols = this.shape[1];
+    for (var row = 0; row < rows; row++){
+        for (var col = 0; col < cols; col++){
+            if (this.nontoggles[row][col] == 1){
+                this.paint_brick_win(row, col, 0, 0);
+            }
+        }
+    }
+    this.paint_toggles_and_walls();
+    this.paint_solved_banner(1);
+}
+
+Puzzleboardgui.prototype.play_win_effect = function(originRow, originCol){
+    this.cancel_win_effect();
+    const rows = this.shape[0];
+    const cols = this.shape[1];
+    var bricks = [];
+    var maxDist = 1;
+    for (var row = 0; row < rows; row++){
+        for (var col = 0; col < cols; col++){
+            if (this.nontoggles[row][col] == 1){
+                var d = Math.hypot(row - originRow, col - originCol);
+                if (d > maxDist){
+                    maxDist = d;
+                }
+                bricks.push({ row: row, col: col, dist: d });
+            }
+        }
+    }
+
+    const rippleDuration = 550;
+    const bannerDelay = 450;
+    const bannerDuration = 280;
+    const totalDuration = bannerDelay + bannerDuration;
+    const waveHalf = 0.22;
+    const startTime = performance.now();
+    var self = this;
+    this.win_animating = true;
+
+    function step(now){
+        const elapsed = now - startTime;
+        const rippleT = Math.min(1, elapsed / rippleDuration);
+        const wavePos = -waveHalf + rippleT * (1 + 2 * waveHalf);
+
+        for (var i = 0; i < bricks.length; i++){
+            var b = bricks[i];
+            var nd = b.dist / maxDist;
+            var diff = wavePos - nd;
+            var creamAlpha = 0;
+            var outlineAlpha = 0;
+            if (diff < -waveHalf){
+                outlineAlpha = 1;
+            } else if (diff <= waveHalf){
+                creamAlpha = 0.65 * 0.5 * (1 + Math.cos(Math.PI * diff / waveHalf));
+                outlineAlpha = Math.max(0, 0.5 * (1 - diff / waveHalf));
+            }
+            self.paint_brick_win(b.row, b.col, creamAlpha, outlineAlpha);
+        }
+        self.paint_toggles_and_walls();
+
+        if (elapsed >= bannerDelay){
+            var bannerT = Math.min(1, (elapsed - bannerDelay) / bannerDuration);
+            var bannerAlpha = 1 - Math.pow(1 - bannerT, 3);
+            self.paint_solved_banner(bannerAlpha);
+        }
+
+        if (elapsed < totalDuration){
+            self.win_anim_id = requestAnimationFrame(step);
+        } else {
+            self.win_anim_id = null;
+            self.win_animating = false;
+            self.solved_banner_visible = true;
+        }
+    }
+
+    this.win_anim_id = requestAnimationFrame(step);
+}
+
 Puzzleboardgui.prototype.toggling_repaint = function(event){
     var self = this;
+    if (self.win_animating || self.solved_banner_visible){
+        self.cancel_win_effect();
+        self.paint_board();
+        return;
+    }
     bb = this.bricksize;
     ox = self.origx;
     oy = self.origy;
@@ -187,16 +362,20 @@ Puzzleboardgui.prototype.toggling_repaint = function(event){
     bd = self.board
     col = Math.floor( (atx-ox) / bb );
     row = Math.floor(( aty-oy) / bb );
-    inxrange = (0<=col)&&(col<=cols);
-    inyrange = (0<=row)&&(row<=rows);
+    inxrange = (0<=col)&&(col<cols);
+    inyrange = (0<=row)&&(row<rows);
     if(inxrange&&inyrange){
         ent = bd[row][col];
         if(togglesyms.includes(ent)){
+            var was_solved = self.is_solved();
             to_retouch = self.action_effects(row,col);
             self.generator_act(row,col,to_retouch);
             to_retouch.forEach(function(at){
                 self.paint_brick(at[0], at[1]);
             });
+            if (to_retouch.length > 0 && !was_solved && self.is_solved()){
+                self.play_win_effect(row, col);
+            }
         }
     }
 }
@@ -286,10 +465,21 @@ function resizeCanvas() {
     htmlCanvas.width = window.innerWidth - getScrollbarWidth();
     htmlCanvas.height = window.innerHeight;
     puz.resize(htmlCanvas.width, htmlCanvas.height);
-    puz.paint_board();
+    if (puz.solved_banner_visible || puz.win_animating){
+        if (puz.win_anim_id !== null){
+            cancelAnimationFrame(puz.win_anim_id);
+            puz.win_anim_id = null;
+        }
+        puz.win_animating = false;
+        puz.solved_banner_visible = true;
+        puz.paint_solved_state();
+    } else {
+        puz.paint_board();
+    }
 }
 
 function randomBoardClick() {
+  puz.cancel_win_effect();
   puz.new_random_board( x_dim = parseInt(inputcols.value,10),
     y_dim = parseInt(inputrows.value,10),
     annulus_radius = [parseInt(inputinrad.value,10), parseInt(inputoutrad.value,10)],
@@ -303,6 +493,7 @@ function randomBoardClick() {
 }
 
 function readBoardButton(){
+    puz.cancel_win_effect();
     var rawboardstr = inputboard.value;
     var colororderstr = inputcolororder.value;
     puz.string_read_board(rawboardstr, colororderstr);
@@ -311,12 +502,14 @@ function readBoardButton(){
 }
 
 function toggleButtonClick(){
+    puz.cancel_win_effect();
     puz.random_toggle();
     puz.make_action_matrix();
     resizeCanvas();
 }
 
 function solutionButtonClick(){
+    puz.cancel_win_effect();
     puz.solution_show();
 }
 
