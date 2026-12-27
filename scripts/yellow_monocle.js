@@ -469,6 +469,27 @@ Puzzleboard.prototype.generator_act = function( row, col, effects = null){
   });
 }
 
+Puzzleboard.prototype.is_solved = function(){
+  if (this.board == null || this.state == null || this.nontoggles == null){
+    return false;
+  }
+  const rows = this.shape[0];
+  const cols = this.shape[1];
+  var target = null;
+  for (var row = 0; row < rows; row++){
+    for (var col = 0; col < cols; col++){
+      if (this.nontoggles[row][col] == 1){
+        if (target === null){
+          target = this.state[row][col];
+        } else if (this.state[row][col] !== target){
+          return false;
+        }
+      }
+    }
+  }
+  return target !== null;
+}
+
 Puzzleboard.prototype.string_read_board = function( board_string, symbol_order){
   var bd;
   var sym;
